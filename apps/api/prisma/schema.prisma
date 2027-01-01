@@ -182,12 +182,20 @@ model PortfolioTransaction {
 }
 
 model InvestmentJournal {
-  id      String @id @default(cuid())
-  userId  String
-  symbol  String
-  thesis  String
-  status  String
-  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                     String @id @default(cuid())
+  userId                 String
+  symbol                 String
+  thesis                 String
+  undervalued            String @default("")
+  growthDrivers          String @default("")
+  competitiveAdvantages  String @default("")
+  holdingPeriod          String @default("")
+  valuationAssumptions   String @default("")
+  majorRisks             String @default("")
+  invalidationConditions String @default("")
+  status                 String
+  user                   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
 }
 
 model UserPreference {

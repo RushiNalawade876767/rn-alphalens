@@ -30,5 +30,5 @@ The repository was empty at the start of implementation. No existing application
 - The database schema is intentionally compact and can be expanded for complete statements and governance records.
 - CSRF hardening, email verification, document intelligence, and background ingestion need production implementation.
 - Dashboard, discovery, screener, research, and watchlist company lookups now use typed API responses rather than a second frontend fixture list.
-- Seventeen Playwright flows cover the core mocked UI paths, service failure recovery, and user-entered governance evidence; database-backed and licensed-provider integration still require external services.
-- The API production dependency audit reports four high-severity Prisma-transitive advisories; addressing them requires a major ORM upgrade and migration validation.
+- Eighteen Playwright flows cover the core mocked UI paths, service failure recovery, and user-entered governance evidence; database-backed and licensed-provider integration still require external services.
+- The full npm dependency audit currently reports zero known vulnerabilities after overrides and test-tool upgrades. Prisma's deepmerge override is outside its pinned major range and needs an upstream-supported replacement.

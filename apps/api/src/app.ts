@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 import cookieParser from "cookie-parser";
 import multer from "multer";
 import { parse } from "csv-parse/sync";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { OpenAiCompatibleProvider, UnconfiguredProviderError } from "./providers.js";
 import { databaseHealth, getPrisma } from "./repository.js";
 import {
@@ -16,6 +17,7 @@ import {
   dcfSensitivity,
   dcfValue,
   scoreOpportunity,
+  screenHiddenGems,
 } from "@rn-alphalens/financial-engine";
 
 export const demoCompanies = [
@@ -39,6 +41,22 @@ const dcfInputSchema = z.object({
   netDebt: z.number(),
   sharesOutstanding: z.number().positive(),
   projectionYears: z.number().int().min(1).max(50).optional(),
+});
+
+const symbolSchema = z.string().trim().toUpperCase().regex(/^[A-Z0-9.&-]{1,20}$/);
+const quantitySchema = z.number().positive().max(999_999_999_999);
+const averageCostSchema = z.number().positive().max(99_999_999_999_999);
+
+const thesisSchema = z.object({
+  symbol: symbolSchema,
+  thesis: z.string().trim().min(1).max(4000),
+  undervalued: z.string().trim().min(1).max(4000),
+  growthDrivers: z.string().trim().min(1).max(4000),
+  competitiveAdvantages: z.string().trim().min(1).max(4000),
+  holdingPeriod: z.string().trim().min(1).max(200),
+  valuationAssumptions: z.string().trim().min(1).max(4000),
+  majorRisks: z.string().trim().min(1).max(4000),
+  invalidationConditions: z.string().trim().min(1).max(4000),
 });
 
 export function createApp() {
@@ -86,6 +104,17 @@ export function createApp() {
       data: {
         ...company,
         description: "Illustrative research fixture for local product development. Replace with verified provider ingestion before using for investment decisions.",
+        dataConfidence: {
+          overall: "LOW",
+          reason: "Demo values are not independently sourced or verified; financial data coverage is incomplete.",
+          metrics: [
+            { metric: "ROCE", value: company.roce, unit: "%", confidence: "LOW", reason: "Demo fixture; source and reporting date are not verified." },
+            { metric: "Revenue CAGR", value: company.revenueCagr, unit: "%", confidence: "LOW", reason: "Demo fixture; source and reporting period are not verified." },
+            { metric: "CFO/PAT", value: null, unit: "", confidence: "LOW", reason: "Cash-flow evidence is unavailable." },
+            { metric: "Promoter pledging", value: null, unit: "%", confidence: "LOW", reason: "Shareholding evidence is unavailable." },
+            { metric: "Order book", value: null, unit: "", confidence: "LOW", reason: "Order-book evidence is unavailable." },
+          ],
+        },
         financialHistory: [
           { period: "FY23", revenue: 100, pat: 12, roce: company.roce - 8 },
           { period: "FY24", revenue: 114, pat: 15, roce: company.roce - 4 },
@@ -96,6 +125,22 @@ export function createApp() {
         ],
       },
       meta: { demo: true },
+    });
+  });
+
+  app.get("/api/v1/screeners/hidden-gems", (_req, res) => {
+    const assessments = screenHiddenGems(demoCompanies.map((company) => ({
+      symbol: company.symbol,
+      marketCap: company.marketCap,
+      roce: company.roce,
+      roe: company.roe,
+      operatingCashFlow: null,
+      operatingMargin: null,
+      debtToEquity: company.debtEquity,
+    })));
+    return res.json({
+      data: assessments.map((assessment, index) => ({ company: demoCompanies[index], ...assessment })),
+      meta: { demo: true, disclaimer: "Illustrative data only; missing inputs cannot establish eligibility." },
     });
   });
 
@@ -140,7 +185,11 @@ export function createApp() {
     try {
       return res.json({
         data: scoreOpportunity(parsed.data.scores, parsed.data.weights),
-        meta: { model: "Configurable RN opportunity checklist", validatedProbability: false },
+        meta: {
+          model: "Configurable RN opportunity checklist",
+          validatedProbability: false,
+          confidenceMeaning: "Weighted category coverage only; source reliability and freshness are not verified.",
+        },
       });
     } catch (error) {
       return res.status(400).json({
@@ -176,7 +225,7 @@ export function createApp() {
         sourceUrl: z.string().url().optional(),
         evidenceDescription: z.string().trim().max(1000).optional(),
       })).max(500),
-      thresholds: z.record(metricSchema, z.number()).optional(),
+      thresholds: z.partialRecord(metricSchema, z.number()).optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: { code: "VALIDATION_ERROR", issues: parsed.error.issues } });
@@ -346,6 +395,18 @@ export function createApp() {
     }
   };
 
+  const withUserLock = <T>(client: PrismaClient, userId: string, work: (tx: Prisma.TransactionClient) => Promise<T>) =>
+    client.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
+      return work(tx);
+    });
+
+  const getOrCreatePortfolio = (client: PrismaClient, userId: string) =>
+    withUserLock(client, userId, async (tx) => {
+      const existing = await tx.portfolio.findFirst({ where: { userId }, include: { holdings: true } });
+      return existing ?? tx.portfolio.create({ data: { name: "Main Portfolio", userId }, include: { holdings: true } });
+    });
+
   app.post("/api/v1/auth/register", async (req, res) => {
     const schema = z.object({ name: z.string().min(2), email: z.string().email(), password: z.string().min(8) });
     const parsed = schema.safeParse(req.body);
@@ -353,31 +414,45 @@ export function createApp() {
     const email = parsed.data.email.toLowerCase();
     const client = getPrisma();
     if (client) {
-      const existing = await client.user.findUnique({ where: { email } });
-      if (existing) return res.status(409).json({ error: { code: "EMAIL_EXISTS", message: "Email is already registered" } });
-      const passwordHash = await bcrypt.hash(parsed.data.password, 12);
-      const dbUser = await client.user.create({ data: { name: parsed.data.name, email, password: passwordHash } });
-      const refreshToken = crypto.randomBytes(48).toString("base64url");
-      const tokenHash = crypto.createHash("sha256").update(refreshToken).digest("hex");
-      await client.session.create({
-        data: {
-          userId: dbUser.id,
-          expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-          refreshTokens: {
-            create: {
-              tokenHash,
+      try {
+        const existing = await client.user.findUnique({ where: { email } });
+        if (existing) return res.status(409).json({ error: { code: "EMAIL_EXISTS", message: "Email is already registered" } });
+        const passwordHash = await bcrypt.hash(parsed.data.password, 12);
+        const refreshToken = crypto.randomBytes(48).toString("base64url");
+        const tokenHash = crypto.createHash("sha256").update(refreshToken).digest("hex");
+        const dbUser = await client.$transaction(async (tx) => {
+          const created = await tx.user.create({ data: { name: parsed.data.name, email, password: passwordHash } });
+          await tx.session.create({
+            data: {
+              userId: created.id,
               expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+              refreshTokens: {
+                create: {
+                  tokenHash,
+                  expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+                },
+              },
             },
-          },
-        },
-      });
-      const token = jwt.sign({ sub: dbUser.id, email: dbUser.email, role: dbUser.role }, jwtSecret(), { expiresIn: "15m" });
-      setRefreshCookie(res, refreshToken);
-      await client.auditLog.create({ data: { userId: dbUser.id, action: "auth.register", outcome: "success" } });
-      return res.status(201).json({ data: { user: { id: dbUser.id, name: dbUser.name, email: dbUser.email, role: dbUser.role }, accessToken: token } });
+          });
+          await tx.auditLog.create({ data: { userId: created.id, action: "auth.register", outcome: "success" } });
+          return created;
+        });
+        const token = jwt.sign({ sub: dbUser.id, email: dbUser.email, role: dbUser.role }, jwtSecret(), { expiresIn: "15m" });
+        setRefreshCookie(res, refreshToken);
+        return res.status(201).json({ data: { user: { id: dbUser.id, name: dbUser.name, email: dbUser.email, role: dbUser.role }, accessToken: token } });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" &&
+          error.meta?.modelName === "User" && Array.isArray(error.meta.target) && error.meta.target.includes("email")) {
+          return res.status(409).json({ error: { code: "EMAIL_EXISTS", message: "Email is already registered" } });
+        }
+        console.error("Database registration failed", error);
+        return res.status(503).json({ error: { code: "DATABASE_UNAVAILABLE", message: "Registration is unavailable." } });
+      }
     }
     if (users.has(email)) return res.status(409).json({ error: { code: "EMAIL_EXISTS", message: "Email is already registered" } });
-    const user: AuthUser = { id: crypto.randomUUID(), name: parsed.data.name, email, password: await bcrypt.hash(parsed.data.password, 12), role: "USER" };
+    const passwordHash = await bcrypt.hash(parsed.data.password, 12);
+    if (users.has(email)) return res.status(409).json({ error: { code: "EMAIL_EXISTS", message: "Email is already registered" } });
+    const user: AuthUser = { id: crypto.randomUUID(), name: parsed.data.name, email, password: passwordHash, role: "USER" };
     users.set(email, user);
     const token = jwt.sign({ sub: user.id, email: user.email, role: user.role }, jwtSecret(), { expiresIn: "15m" });
     const refreshToken = issueRefreshToken(user.id);
@@ -392,28 +467,35 @@ export function createApp() {
     if (!parsed.success) return res.status(400).json({ error: { code: "VALIDATION_ERROR", issues: parsed.error.issues } });
     const client = getPrisma();
     if (client) {
-      const dbUser = await client.user.findUnique({ where: { email: parsed.data.email.toLowerCase() } });
-      if (!dbUser || !(await bcrypt.compare(parsed.data.password, dbUser.password))) {
-        return res.status(401).json({ error: { code: "INVALID_CREDENTIALS", message: "Invalid email or password" } });
-      }
-      const refreshToken = crypto.randomBytes(48).toString("base64url");
-      const tokenHash = crypto.createHash("sha256").update(refreshToken).digest("hex");
-      await client.session.create({
-        data: {
-          userId: dbUser.id,
-          expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-          refreshTokens: {
-            create: {
-              tokenHash,
+      try {
+        const dbUser = await client.user.findUnique({ where: { email: parsed.data.email.toLowerCase() } });
+        if (!dbUser || !(await bcrypt.compare(parsed.data.password, dbUser.password))) {
+          return res.status(401).json({ error: { code: "INVALID_CREDENTIALS", message: "Invalid email or password" } });
+        }
+        const refreshToken = crypto.randomBytes(48).toString("base64url");
+        const tokenHash = crypto.createHash("sha256").update(refreshToken).digest("hex");
+        await client.$transaction(async (tx) => {
+          await tx.session.create({
+            data: {
+              userId: dbUser.id,
               expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+              refreshTokens: {
+                create: {
+                  tokenHash,
+                  expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+                },
+              },
             },
-          },
-        },
-      });
-      const token = jwt.sign({ sub: dbUser.id, email: dbUser.email, role: dbUser.role }, jwtSecret(), { expiresIn: "15m" });
-      setRefreshCookie(res, refreshToken);
-      await client.auditLog.create({ data: { userId: dbUser.id, action: "auth.login", outcome: "success" } });
-      return res.json({ data: { user: { id: dbUser.id, name: dbUser.name, email: dbUser.email, role: dbUser.role }, accessToken: token } });
+          });
+          await tx.auditLog.create({ data: { userId: dbUser.id, action: "auth.login", outcome: "success" } });
+        });
+        const token = jwt.sign({ sub: dbUser.id, email: dbUser.email, role: dbUser.role }, jwtSecret(), { expiresIn: "15m" });
+        setRefreshCookie(res, refreshToken);
+        return res.json({ data: { user: { id: dbUser.id, name: dbUser.name, email: dbUser.email, role: dbUser.role }, accessToken: token } });
+      } catch (error) {
+        console.error("Database login failed", error);
+        return res.status(503).json({ error: { code: "DATABASE_UNAVAILABLE", message: "Login is unavailable." } });
+      }
     }
     const user = users.get(parsed.data.email.toLowerCase());
     if (!user || !(await bcrypt.compare(parsed.data.password, user.password))) {
@@ -436,36 +518,38 @@ export function createApp() {
         where: { tokenHash },
         include: { session: { include: { user: true } } },
       }).then(async (record) => {
-        if (!record || record.revoked || record.expiresAt <= new Date() || record.session.revoked) {
-          clearRefreshCookie(res);
+        if (!record || record.revoked || record.expiresAt <= new Date() || record.session.revoked || record.session.expiresAt <= new Date()) {
           return res.status(401).json({ error: { code: "INVALID_REFRESH_TOKEN", message: "Refresh token is invalid or expired" } });
         }
         const replacement = crypto.randomBytes(48).toString("base64url");
         const replacementHash = crypto.createHash("sha256").update(replacement).digest("hex");
-        await client.$transaction([
-          client.refreshToken.update({
-            where: { id: record.id },
+        const claimed = await client.$transaction(async (tx) => {
+          const now = new Date();
+          const updated = await tx.refreshToken.updateMany({
+            where: { id: record.id, revoked: false, expiresAt: { gt: now }, session: { is: { revoked: false, expiresAt: { gt: now } } } },
             data: { revoked: true, replacedByTokenHash: replacementHash },
-          }),
-          client.refreshToken.create({
+          });
+          if (updated.count !== 1) return false;
+          await tx.refreshToken.create({
             data: {
               sessionId: record.sessionId,
               tokenHash: replacementHash,
-              expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+              expiresAt: new Date(Math.min(record.session.expiresAt.getTime(), now.getTime() + 30 * 24 * 60 * 60 * 1000)),
             },
-          }),
-        ]);
+          });
+          await tx.auditLog.create({ data: { userId: record.session.user.id, action: "auth.refresh", outcome: "success" } });
+          return true;
+        });
+        if (!claimed) return res.status(401).json({ error: { code: "INVALID_REFRESH_TOKEN", message: "Refresh token is invalid or expired" } });
         const dbUser = record.session.user;
         const accessToken = jwt.sign({ sub: dbUser.id, email: dbUser.email, role: dbUser.role }, jwtSecret(), { expiresIn: "15m" });
         setRefreshCookie(res, replacement);
-        await client.auditLog.create({ data: { userId: dbUser.id, action: "auth.refresh", outcome: "success" } });
         return res.json({ data: { accessToken } });
       }).catch(() => res.status(503).json({ error: { code: "DATABASE_UNAVAILABLE", message: "Database authentication is unavailable" } }));
       return;
     }
     const record = refreshTokens.get(tokenHash);
     if (!record || record.revoked || record.expiresAt <= new Date()) {
-      clearRefreshCookie(res);
       return res.status(401).json({ error: { code: "INVALID_REFRESH_TOKEN", message: "Refresh token is invalid or expired" } });
     }
     const user = [...users.values()].find((item) => item.id === record.userId);
@@ -611,17 +695,26 @@ export function createApp() {
     }
     try {
       const text = req.file.buffer.toString("utf8");
+      let duplicateHeaders = false;
+      const normalizeHeader = (header: string) => header.toLowerCase().replace(/[\s_-]/g, "");
       const records = parse(text, {
-        columns: true,
+        columns: (columns: string[]) => {
+          const normalized = columns.map(normalizeHeader);
+          duplicateHeaders = new Set(normalized).size !== normalized.length;
+          return columns;
+        },
         skip_empty_lines: true,
         trim: true,
         bom: true,
       }) as Array<Record<string, string>>;
+      if (duplicateHeaders) {
+        return res.status(400).json({ error: { code: "DUPLICATE_CSV_HEADERS", message: "CSV column names must be unique." } });
+      }
       if (records.length === 0) {
         return res.status(400).json({ error: { code: "EMPTY_CSV", message: "The CSV contains no data rows" } });
       }
       const requiredHeaders = ["symbol", "quantity", "averagecost"];
-      const headers = Object.keys(records[0] ?? {}).map((header) => header.toLowerCase().replace(/[\s_-]/g, ""));
+      const headers = Object.keys(records[0] ?? {}).map(normalizeHeader);
       if (requiredHeaders.some((header) => !headers.includes(header))) {
         return res.status(400).json({
           error: {
@@ -632,12 +725,12 @@ export function createApp() {
       }
 
       const rows = records.map((record, index) => {
-        const values = new Map(Object.entries(record).map(([key, value]) => [key.toLowerCase().replace(/[\s_-]/g, ""), value]));
+        const values = new Map(Object.entries(record).map(([key, value]) => [normalizeHeader(key), value]));
         const symbol = (values.get("symbol") ?? "").trim().toUpperCase();
         const quantity = Number(values.get("quantity"));
         const averageCost = Number(values.get("averagecost"));
-        if (!/^[A-Z0-9.&-]{1,20}$/.test(symbol) || !Number.isFinite(quantity) || quantity <= 0 ||
-          !Number.isFinite(averageCost) || averageCost <= 0) {
+        if (!symbolSchema.safeParse(symbol).success || !quantitySchema.safeParse(quantity).success ||
+          !averageCostSchema.safeParse(averageCost).success) {
           throw new Error(`Invalid symbol, quantity, or averageCost at CSV row ${index + 2}.`);
         }
         return { symbol, quantity, averageCost };
@@ -651,8 +744,7 @@ export function createApp() {
       const client = getPrisma();
       if (client) {
         void (async () => {
-          let portfolio = await client.portfolio.findFirst({ where: { userId: user.id } });
-          if (!portfolio) portfolio = await client.portfolio.create({ data: { name: "Main Portfolio", userId: user.id } });
+          const portfolio = await getOrCreatePortfolio(client, user.id);
           await client.$transaction(rows.map((row) => client.portfolioHolding.upsert({
             where: { portfolioId_symbol: { portfolioId: portfolio.id, symbol: row.symbol } },
             update: { quantity: row.quantity, averageCost: row.averageCost },
@@ -719,14 +811,92 @@ export function createApp() {
   type WatchlistRecord = { id: string; name: string; stocks: Array<{ id: string; symbol: string; notes?: string; targetPrice?: number }> };
   const portfolios = new Map<string, PortfolioHolding[]>();
   const watchlists = new Map<string, WatchlistRecord[]>();
+  type ThesisRecord = z.infer<typeof thesisSchema> & { id: string; userId: string; status: string };
+  const theses = new Map<string, ThesisRecord[]>();
+
+  app.get("/api/v1/theses", authRequired, async (req, res) => {
+    const user = (req as Request & { authUser: AuthUser }).authUser;
+    const client = getPrisma();
+    if (!client) return res.json({ data: theses.get(user.id) ?? [], meta: { demo: true } });
+    try {
+      const data = await client.investmentJournal.findMany({ where: { userId: user.id }, orderBy: { symbol: "asc" } });
+      return res.json({ data, meta: { demo: false } });
+    } catch (error) {
+      console.error("Could not load investment theses", error);
+      return res.status(503).json({ error: { code: "DATABASE_UNAVAILABLE", message: "Investment theses are unavailable." } });
+    }
+  });
+
+  app.post("/api/v1/theses", authRequired, async (req, res) => {
+    const parsed = thesisSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: { code: "VALIDATION_ERROR", issues: parsed.error.issues } });
+    const user = (req as Request & { authUser: AuthUser }).authUser;
+    const client = getPrisma();
+    if (!client) {
+      const record = { ...parsed.data, id: crypto.randomUUID(), userId: user.id, status: "ACTIVE" };
+      theses.set(user.id, [...(theses.get(user.id) ?? []), record]);
+      return res.status(201).json({ data: record, meta: { demo: true } });
+    }
+    try {
+      const data = await client.investmentJournal.create({ data: { ...parsed.data, userId: user.id, status: "ACTIVE" } });
+      return res.status(201).json({ data, meta: { demo: false } });
+    } catch (error) {
+      console.error("Could not save investment thesis", error);
+      return res.status(503).json({ error: { code: "DATABASE_UNAVAILABLE", message: "Investment thesis could not be saved." } });
+    }
+  });
+
+  app.put("/api/v1/theses/:id", authRequired, async (req, res) => {
+    const parsed = thesisSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: { code: "VALIDATION_ERROR", issues: parsed.error.issues } });
+    const user = (req as Request & { authUser: AuthUser }).authUser;
+    const id = routeParam(req.params.id);
+    const client = getPrisma();
+    if (!client) {
+      const record = (theses.get(user.id) ?? []).find((item) => item.id === id);
+      if (!record) return res.status(404).json({ error: { code: "NOT_FOUND", message: "Investment thesis not found." } });
+      Object.assign(record, parsed.data);
+      return res.json({ data: record, meta: { demo: true } });
+    }
+    try {
+      const result = await client.investmentJournal.updateMany({ where: { id, userId: user.id }, data: parsed.data });
+      if (result.count === 0) return res.status(404).json({ error: { code: "NOT_FOUND", message: "Investment thesis not found." } });
+      const data = await client.investmentJournal.findFirst({ where: { id, userId: user.id } });
+      if (!data) return res.status(404).json({ error: { code: "NOT_FOUND", message: "Investment thesis not found." } });
+      return res.json({ data, meta: { demo: false } });
+    } catch (error) {
+      console.error("Could not update investment thesis", error);
+      return res.status(503).json({ error: { code: "DATABASE_UNAVAILABLE", message: "Investment thesis could not be updated." } });
+    }
+  });
+
+  app.delete("/api/v1/theses/:id", authRequired, async (req, res) => {
+    const user = (req as Request & { authUser: AuthUser }).authUser;
+    const id = routeParam(req.params.id);
+    const client = getPrisma();
+    if (!client) {
+      const current = theses.get(user.id) ?? [];
+      const remaining = current.filter((item) => item.id !== id);
+      if (remaining.length === current.length) return res.status(404).json({ error: { code: "NOT_FOUND", message: "Investment thesis not found." } });
+      theses.set(user.id, remaining);
+      return res.status(204).send();
+    }
+    try {
+      const result = await client.investmentJournal.deleteMany({ where: { id, userId: user.id } });
+      if (result.count === 0) return res.status(404).json({ error: { code: "NOT_FOUND", message: "Investment thesis not found." } });
+      return res.status(204).send();
+    } catch (error) {
+      console.error("Could not delete investment thesis", error);
+      return res.status(503).json({ error: { code: "DATABASE_UNAVAILABLE", message: "Investment thesis could not be deleted." } });
+    }
+  });
 
   app.get("/api/v1/portfolio", authRequired, (req, res) => {
     const user = (req as Request & { authUser: AuthUser }).authUser;
     const client = getPrisma();
     if (client) {
       void (async () => {
-        let portfolio = await client.portfolio.findFirst({ where: { userId: user.id }, include: { holdings: true } });
-        if (!portfolio) portfolio = await client.portfolio.create({ data: { name: "Main Portfolio", userId: user.id }, include: { holdings: true } });
+        const portfolio = await getOrCreatePortfolio(client, user.id);
         const holdings = portfolio.holdings.map((holding) => ({
           id: holding.id,
           symbol: holding.symbol,
@@ -751,15 +921,14 @@ export function createApp() {
   });
 
   app.post("/api/v1/portfolio/holdings", authRequired, (req, res) => {
-    const schema = z.object({ symbol: z.string().min(1).max(20), quantity: z.number().positive(), averageCost: z.number().positive() });
+    const schema = z.object({ symbol: symbolSchema, quantity: quantitySchema, averageCost: averageCostSchema });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: { code: "VALIDATION_ERROR", issues: parsed.error.issues } });
     const user = (req as Request & { authUser: AuthUser }).authUser;
     const client = getPrisma();
     if (client) {
       void (async () => {
-        let portfolio = await client.portfolio.findFirst({ where: { userId: user.id } });
-        if (!portfolio) portfolio = await client.portfolio.create({ data: { name: "Main Portfolio", userId: user.id } });
+        const portfolio = await getOrCreatePortfolio(client, user.id);
         const symbol = parsed.data.symbol.toUpperCase();
         const holding = await client.portfolioHolding.upsert({
           where: { portfolioId_symbol: { portfolioId: portfolio.id, symbol } },
@@ -779,9 +948,10 @@ export function createApp() {
       return;
     }
     const existing = portfolios.get(user.id) ?? [];
+    const existingHolding = existing.find((item) => item.symbol === parsed.data.symbol);
     const holding: PortfolioHolding = {
-      id: crypto.randomUUID(),
-      symbol: parsed.data.symbol.toUpperCase(),
+      id: existingHolding?.id ?? crypto.randomUUID(),
+      symbol: parsed.data.symbol,
       quantity: parsed.data.quantity,
       averageCost: parsed.data.averageCost,
       ...demoQuote(parsed.data.symbol),
@@ -792,7 +962,7 @@ export function createApp() {
   });
 
   app.patch("/api/v1/portfolio/holdings/:id", authRequired, (req, res) => {
-    const schema = z.object({ quantity: z.number().positive().optional(), averageCost: z.number().positive().optional() });
+    const schema = z.object({ quantity: quantitySchema.optional(), averageCost: averageCostSchema.optional() });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: { code: "VALIDATION_ERROR", issues: parsed.error.issues } });
     const user = (req as Request & { authUser: AuthUser }).authUser;
@@ -848,9 +1018,10 @@ export function createApp() {
     const client = getPrisma();
     if (client) {
       void (async () => {
-        let lists = await client.watchlist.findMany({ where: { userId: user.id }, include: { stocks: true } });
-        if (lists.length === 0) {
-          await client.watchlist.create({
+        const lists = await withUserLock(client, user.id, async (tx) => {
+          const existing = await tx.watchlist.findMany({ where: { userId: user.id }, include: { stocks: true } });
+          if (existing.length) return existing;
+          const created = await tx.watchlist.create({
             data: {
               name: "Core Research",
               userId: user.id,
@@ -858,9 +1029,10 @@ export function createApp() {
                 create: demoCompanies.slice(0, 3).map((company) => ({ symbol: company.symbol })),
               },
             },
+            include: { stocks: true },
           });
-          lists = await client.watchlist.findMany({ where: { userId: user.id }, include: { stocks: true } });
-        }
+          return [created];
+        });
         res.json({
           data: lists.map((list) => ({
             id: list.id,
@@ -905,7 +1077,7 @@ export function createApp() {
   });
 
   app.post("/api/v1/watchlists/:id/stocks", authRequired, (req, res) => {
-    const schema = z.object({ symbol: z.string().trim().min(1).max(20), targetPrice: z.number().positive().optional(), notes: z.string().max(1000).optional() });
+    const schema = z.object({ symbol: symbolSchema, targetPrice: z.number().positive().optional(), notes: z.string().max(1000).optional() });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: { code: "VALIDATION_ERROR", issues: parsed.error.issues } });
     const user = (req as Request & { authUser: AuthUser }).authUser;
@@ -928,7 +1100,13 @@ export function createApp() {
         });
         const updated = await client.watchlist.findUnique({ where: { id: watchlist.id }, include: { stocks: true } });
         return res.status(201).json({ data: { id: updated?.id, name: updated?.name, stocks: updated?.stocks ?? [] } });
-      })().catch(() => res.status(503).json({ error: { code: "DATABASE_UNAVAILABLE", message: "Watchlist data is unavailable" } }));
+      })().catch((error: unknown) => {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && error.meta?.modelName === "WatchlistStock") {
+          return res.status(409).json({ error: { code: "STOCK_EXISTS", message: "Stock is already in this watchlist" } });
+        }
+        console.error("Could not add watchlist stock", error);
+        return res.status(503).json({ error: { code: "DATABASE_UNAVAILABLE", message: "Watchlist data is unavailable" } });
+      });
       return;
     }
     const lists = watchlists.get(user.id) ?? [];
@@ -967,6 +1145,12 @@ export function createApp() {
   });
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof Error && "type" in err && err.type === "entity.parse.failed") {
+      return res.status(400).json({ error: { code: "INVALID_JSON", message: "Request body contains invalid JSON." } });
+    }
+    if (err instanceof Error && "type" in err && err.type === "entity.too.large") {
+      return res.status(413).json({ error: { code: "REQUEST_TOO_LARGE", message: "Request body is too large." } });
+    }
     if (err instanceof multer.MulterError) {
       return res.status(err.code === "LIMIT_FILE_SIZE" ? 413 : 400).json({
         error: {

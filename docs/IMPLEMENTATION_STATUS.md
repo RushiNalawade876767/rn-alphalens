@@ -12,7 +12,7 @@
 - [x] AI copilot interface
 - [x] Portfolio and watchlist screens
 - [x] Financial engine unit tests: 13 passed
-- [x] API tests: 22 passed (19 API integration and 3 runtime configuration)
+- [x] API tests: 25 passed (22 API integration and 3 runtime configuration); one opt-in PostgreSQL test passed separately
 - [x] Frontend production build
 - [x] API production build
 - [x] Financial engine production build
@@ -30,7 +30,7 @@
 - [x] Playwright test scaffolding
 - [x] API AI/CSV integration tests
 - [x] Unconfigured password-reset delivery and data refresh return explicit unavailable errors
-- [x] Playwright dashboard/research/screener/auth/CSV/watchlist/portfolio workflows: 17 passed
+- [x] Playwright dashboard/research/screener/auth/CSV/watchlist/portfolio/thesis workflows: 21 passed
 - [x] CSV import validates required headers, symbols, and positive position data
 - [x] Portfolio UI loads API holdings and supports add/remove/CSV import
 - [x] Watchlist UI loads API lists and supports list creation and symbol CRUD
@@ -43,7 +43,7 @@
 - [x] Evidence-provenance governance assessment rules and API
 - [x] Research governance evidence worksheet with source, date, reporting period, evidence coverage, and separated fact/judgment display
 - [x] Financial engine edge-case tests: 13 passed
-- [x] API tests: 22 passed
+- [x] API tests: 25 passed
 - [x] DCF API-backed valuation form with sensitivity table and scenario outputs
 - [x] Access JWT held in memory with HTTP-only refresh-cookie renewal; removed browser localStorage token storage
 - [x] Dashboard, discovery, screener, research and watchlist company data use typed API responses
@@ -51,8 +51,8 @@
 - [x] Portfolio quotes identify demo provenance; missing quotes suppress portfolio valuation and P&L instead of substituting purchase cost
 - [x] Portfolio load failures and AI-provider failures are surfaced with retry; stale portfolio requests cannot overwrite newer results
 - [x] API loads root `.env`; production startup requires PostgreSQL connectivity and a non-placeholder 32-character JWT secret
-- [-] Dependency audit: 4 high-severity advisories remain in Prisma 6.19.3's transitive `deepmerge-ts`/`effect` chain; available fix requires a major Prisma upgrade
-- [-] Prisma/PostgreSQL runtime migration (Docker CLI could not reach the engine on the latest check; Docker data remains on C: with 0.24 GB free, and the attempted move to D: has not persisted)
+- [x] Dependency audit: `npm audit` reported zero findings after upgrades; Prisma's deepmerge major override is outside its pinned range and requires monitoring and an upstream-supported replacement.
+- [-] Prisma/PostgreSQL runtime migration: both migrations and selected persistence/isolation checks passed against temporary PostgreSQL 17; no persistent project database is configured.
 - [-] Live authentication and authorization (Prisma repositories implemented; runtime migration pending)
 - [x] Prisma-backed auth repository paths
 - [x] Prisma-backed portfolio and watchlist repository paths
@@ -64,11 +64,13 @@
 - [x] Focused Playwright coverage for watchlist actions, portfolio prefill, source status, and unavailable market data
 - [x] Watchlist preserves symbols without company metadata and labels missing quotes/metrics unavailable
 - [x] Market-cap display uses crore-to-thousand-crore conversion; research header shows fixture provenance
+- [x] Research displays low confidence for demo and unavailable metrics, separately from opportunity-score coverage
+- [x] User-owned thesis create/edit/delete with demo storage notice; contradiction alerts remain unavailable.
 
 ## Tests executed
 
 - Financial engine unit tests: 13 passed.
-- API tests: 22 passed (19 API integration and 3 runtime configuration).
-- Playwright workflows: 17 passed (service failures and governance evidence assessment mocked).
-- Full workspace production build and TypeScript checks passed.
-- PostgreSQL migration execution remains blocked: Docker's data is still on C: (0.24 GB free), the selected D: location did not persist, and the Docker engine was unreachable on the latest check.
+- API tests: 25 passed (22 API integration and 3 runtime configuration), plus one separately run isolated PostgreSQL integration test.
+- Playwright workflows: 21 passed (service failures and governance evidence assessment mocked).
+- Full workspace production build, TypeScript checks, lint script, and Prisma client generation passed. The build emitted bundle-size and module-directive warnings.
+- Both migrations and selected thesis/portfolio persistence checks passed on a temporary PostgreSQL instance; a persistent project database is still required. The latest disk check showed approximately 0.13 GB free on C:.

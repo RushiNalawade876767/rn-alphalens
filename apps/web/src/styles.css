@@ -176,6 +176,8 @@ tbody tr:hover { background: var(--card-hover); }
 .research-metric { height: 74px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; display: flex; flex-direction: column; justify-content: center; padding: 0 14px; }
 .research-metric span { color: var(--muted); font-size: 9px; }
 .research-metric strong { margin-top: 6px; font-size: 16px; }
+.data-confidence { margin-top: 12px; }
+.data-confidence tbody tr { cursor: default; }
 .conclusion-score { height: 96px; display: flex; align-items: center; justify-content: center; gap: 12px; }
 .conclusion-score strong { font-size: 42px; color: var(--accent); }
 .conclusion-score span { max-width: 65px; font-size: 10px; font-weight: 800; text-transform: uppercase; }
@@ -212,6 +214,17 @@ tbody tr:hover { background: var(--card-hover); }
 .form-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; padding: 14px; }
 .number-field { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 10px; }
 .number-field input { height: 38px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel); color: var(--text); padding: 0 9px; outline: none; }
+.thesis-notice { color: var(--muted); font-size: 12px; margin: 0 0 12px; }
+.thesis-form { padding: 16px; }
+.thesis-form > .number-field { margin-top: 12px; }
+.thesis-form .form-grid { padding: 14px 0; }
+.thesis-form textarea { min-height: 76px; resize: vertical; border: 1px solid var(--border); border-radius: 7px; background: var(--panel); color: var(--text); padding: 9px; font: inherit; }
+.thesis-form > button + button { margin-left: 8px; }
+.thesis-list { display: grid; gap: 12px; margin-top: 16px; }
+.thesis-entry { padding: 16px; }
+.thesis-entry dl { display: grid; gap: 10px; }
+.thesis-entry dt { color: var(--muted); font-size: 11px; }
+.thesis-entry dd { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .valuation-output { min-height: 300px; text-align: center; }
 .valuation-output > strong { display: block; margin-top: 20px; font-size: 38px; color: var(--accent); }
 .valuation-output > span { color: var(--muted); font-size: 10px; }

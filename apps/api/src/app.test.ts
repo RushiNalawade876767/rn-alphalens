@@ -2,6 +2,7 @@ import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
 import { disconnectPrisma } from "./repository.js";
+import jwt from "jsonwebtoken";
 
 describe("RN AlphaLens API", () => {
   const app = createApp();
@@ -36,6 +37,47 @@ describe("RN AlphaLens API", () => {
     expect(response.status).toBe(200);
     expect(response.body.data.length).toBeGreaterThan(0);
     expect(response.body.meta.demo).toBe(true);
+  });
+
+  it("keeps investment theses private and validates complete input", async () => {
+    const newUser = async (email: string) => {
+      const response = await request(app).post("/api/v1/auth/register").send({ name: "Thesis User", email, password: "test-password-123" });
+      expect(response.status).toBe(201);
+      return response.body.data.accessToken as string;
+    };
+    const first = await newUser("thesis-one@example.test");
+    const second = await newUser("thesis-two@example.test");
+    const input = {
+      symbol: "elecon", thesis: "Attractive business", undervalued: "Discount to estimate",
+      growthDrivers: "Demand", competitiveAdvantages: "Engineering", holdingPeriod: "Five years",
+      valuationAssumptions: "Moderate growth", majorRisks: "Execution", invalidationConditions: "Loss of customers",
+    };
+    const invalid = await request(app).post("/api/v1/theses").set("Authorization", `Bearer ${first}`).send({ ...input, majorRisks: "" });
+    expect(invalid.status).toBe(400);
+    const created = await request(app).post("/api/v1/theses").set("Authorization", `Bearer ${first}`).send(input);
+    expect(created.status).toBe(201);
+    expect(created.body.data.symbol).toBe("ELECON");
+    expect(created.body.meta.demo).toBe(true);
+    const id = created.body.data.id as string;
+    const otherList = await request(app).get("/api/v1/theses").set("Authorization", `Bearer ${second}`);
+    expect(otherList.body.data).toEqual([]);
+    expect((await request(app).put(`/api/v1/theses/${id}`).set("Authorization", `Bearer ${second}`).send(input)).status).toBe(404);
+    expect((await request(app).delete(`/api/v1/theses/${id}`).set("Authorization", `Bearer ${second}`)).status).toBe(404);
+    const updated = await request(app).put(`/api/v1/theses/${id}`).set("Authorization", `Bearer ${first}`).send({ ...input, majorRisks: "New risk" });
+    expect(updated.body.data.majorRisks).toBe("New risk");
+    expect((await request(app).delete(`/api/v1/theses/${id}`).set("Authorization", `Bearer ${first}`)).status).toBe(204);
+  });
+
+  it("reports low confidence for demo and unavailable research metrics", async () => {
+    const response = await request(app).get("/api/v1/companies/ELECON");
+    expect(response.status).toBe(200);
+    expect(response.body.data.dataConfidence.overall).toBe("LOW");
+    expect(response.body.data.dataConfidence.metrics).toEqual(expect.arrayContaining([
+      expect.objectContaining({ metric: "ROCE", value: 29.6, confidence: "LOW" }),
+      expect.objectContaining({ metric: "CFO/PAT", value: null, confidence: "LOW" }),
+      expect.objectContaining({ metric: "Promoter pledging", value: null, confidence: "LOW" }),
+      expect.objectContaining({ metric: "Order book", value: null, confidence: "LOW" }),
+    ]));
   });
 
   it("validates DCF inputs", async () => {
@@ -109,6 +151,7 @@ describe("RN AlphaLens API", () => {
     expect(response.body.data.score).toBe(32);
     expect(response.body.data.confidencePercent).toBe(35);
     expect(response.body.data.missingCategories).toContain("governance");
+    expect(response.body.meta.confidenceMeaning).toContain("source reliability and freshness are not verified");
   });
 
   it("requires cited evidence for governance flags", async () => {
@@ -123,8 +166,56 @@ describe("RN AlphaLens API", () => {
       }],
     });
     expect(response.status, JSON.stringify(response.body)).toBe(200);
-    expect(response.body.data.flags[0].classification).toBe("CONFIRMED_FACT");
+    expect(response.body.data.flags[0].classification).toBe("UNVERIFIED_EVIDENCE");
     expect(response.body.data.flags[0].evidence.source).toBe("Exchange shareholding filing");
+  });
+
+  it("accepts a partial governance threshold override", async () => {
+    const response = await request(app).post("/api/v1/governance/assess").send({
+      evidence: [{ metric: "promoterPledgePercent", value: 5, source: "Filing", date: "2026-12-31", reportingPeriod: "Q3" }],
+      thresholds: { promoterPledgePercent: 10 },
+    });
+    expect(response.status).toBe(200);
+    expect(response.body.data.flags).toHaveLength(0);
+  });
+
+  it("rejects malformed JSON and invalid access tokens", async () => {
+    const malformed = await request(app).post("/api/v1/screeners/run").set("Content-Type", "application/json").send('{"minRoce":');
+    expect(malformed.status).toBe(400);
+    const token = await request(app).get("/api/v1/portfolio").set("Authorization", "Bearer invalid.token.value");
+    expect(token.status).toBe(401);
+    const expired = jwt.sign({ sub: "example" }, "development-only-secret-change-me", { expiresIn: -1 });
+    expect((await request(app).get("/api/v1/portfolio").set("Authorization", `Bearer ${expired}`)).status).toBe(401);
+  });
+
+  it("reports database failures explicitly during registration and login", async () => {
+    const previousUrl = process.env.DATABASE_URL;
+    await disconnectPrisma();
+    process.env.DATABASE_URL = "postgresql://test:test@127.0.0.1:1/alphalens_test?connect_timeout=1";
+    try {
+      const databaseApp = createApp();
+      const input = { name: "Test User", email: "db-error@example.test", password: "test-password-123" };
+      const registered = await request(databaseApp).post("/api/v1/auth/register").send(input);
+      const loggedIn = await request(databaseApp).post("/api/v1/auth/login").send(input);
+      expect(registered.status).toBe(503);
+      expect(loggedIn.status).toBe(503);
+      expect(registered.body.error.code).toBe("DATABASE_UNAVAILABLE");
+      expect(loggedIn.body.error.code).toBe("DATABASE_UNAVAILABLE");
+    } finally {
+      await disconnectPrisma();
+      if (previousUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previousUrl;
+    }
+  });
+
+  it("rejects simultaneous duplicate registrations", async () => {
+    const isolatedApp = createApp();
+    const body = { name: "Concurrent User", email: "concurrent@example.test", password: "test-password-123" };
+    const responses = await Promise.all([
+      request(isolatedApp).post("/api/v1/auth/register").send(body),
+      request(isolatedApp).post("/api/v1/auth/register").send(body),
+    ]);
+    expect(responses.map((response) => response.status).sort()).toEqual([201, 409]);
   });
 
   it("filters the demo screener", async () => {
@@ -134,6 +225,18 @@ describe("RN AlphaLens API", () => {
     });
     expect(response.status).toBe(200);
     expect(response.body.data.every((company: { roce: number }) => company.roce >= 30)).toBe(true);
+  });
+
+  it("does not classify demo companies as hidden gems when core inputs are missing", async () => {
+    const response = await request(app).get("/api/v1/screeners/hidden-gems");
+    expect(response.status).toBe(200);
+    expect(response.body.meta.demo).toBe(true);
+    expect(response.body.data.length).toBeGreaterThan(0);
+    for (const result of response.body.data) {
+      expect(result.eligible).toBe(false);
+      expect(result.missingData).toContain("Operating cash flow");
+      expect(result.missingData).toContain("Operating margin");
+    }
   });
 
   it("registers and protects portfolio operations", async () => {
@@ -310,5 +413,42 @@ describe("RN AlphaLens API", () => {
 
     const portfolio = await request(app).get("/api/v1/portfolio").set("Authorization", `Bearer ${token}`);
     expect(portfolio.body.data.holdings).toHaveLength(2);
+  });
+
+  it("rejects ambiguous duplicate CSV columns without changing holdings", async () => {
+    const isolatedApp = createApp();
+    const registered = await request(isolatedApp).post("/api/v1/auth/register").send({
+      name: "CSV Duplicates", email: "csv-duplicates@example.test", password: "test-password-123",
+    });
+
+    const token = `Bearer ${registered.body.data.accessToken as string}`;
+    const before = await request(isolatedApp).get("/api/v1/portfolio").set("Authorization", token);
+    const imported = await request(isolatedApp).post("/api/v1/data/import/csv")
+      .set("Authorization", token)
+      .attach("file", Buffer.from("symbol,quantity,Quantity,averageCost\nKPITTECH,2,99,1200"), "portfolio.csv");
+    expect(imported.status).toBe(400);
+    const after = await request(isolatedApp).get("/api/v1/portfolio").set("Authorization", token);
+    expect(after.body.data).toEqual(before.body.data);
+  });
+
+  it("validates holding symbols and preserves IDs when the same holding is saved twice", async () => {
+    const isolatedApp = createApp();
+    const registered = await request(isolatedApp).post("/api/v1/auth/register").send({
+      name: "Holding User", email: "holding-repeat@example.test", password: "test-password-123",
+    });
+    const token = `Bearer ${registered.body.data.accessToken as string}`;
+    const invalid = await request(isolatedApp).post("/api/v1/portfolio/holdings").set("Authorization", token)
+      .send({ symbol: "  ", quantity: 1, averageCost: 1 });
+    expect(invalid.status).toBe(400);
+    const oversized = await request(isolatedApp).post("/api/v1/portfolio/holdings").set("Authorization", token)
+      .send({ symbol: "ELECON", quantity: 1e100, averageCost: 2 });
+    expect(oversized.status).toBe(400);
+    const first = await request(isolatedApp).post("/api/v1/portfolio/holdings").set("Authorization", token)
+      .send({ symbol: "ELECON", quantity: 2, averageCost: 20 });
+    const second = await request(isolatedApp).post("/api/v1/portfolio/holdings").set("Authorization", token)
+      .send({ symbol: "elecon", quantity: 3, averageCost: 30 });
+    expect(second.body.data.id).toBe(first.body.data.id);
+    const portfolio = await request(isolatedApp).get("/api/v1/portfolio").set("Authorization", token);
+    expect(portfolio.body.data.holdings).toEqual([expect.objectContaining({ id: first.body.data.id, quantity: 3, averageCost: 30 })]);
   });
 });

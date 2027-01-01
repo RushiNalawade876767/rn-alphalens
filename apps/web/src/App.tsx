@@ -16,6 +16,8 @@ import {
   type DataStatus,
   type GovernanceAssessment,
   type GovernanceEvidenceInput,
+  type Thesis,
+  type ThesisInput,
   type Watchlist,
 } from "./api";
 
@@ -80,6 +82,7 @@ function App() {
           <div className="nav-section">{!collapsed && "Portfolio"}</div>
           <NavItem to="/portfolio" icon={<BriefcaseBusiness />} label="My Portfolio" collapsed={collapsed} />
           <NavItem to="/watchlist" icon={<Star />} label="Watchlist" collapsed={collapsed} />
+          <NavItem to="/theses" icon={<FileText />} label="Investment Theses" collapsed={collapsed} />
           <div className="nav-section">{!collapsed && "System"}</div>
           <NavItem to="/data-sources" icon={<Database />} label="Data Sources" collapsed={collapsed} />
         </nav>
@@ -112,6 +115,7 @@ function App() {
             <Route path="/copilot" element={<Copilot />} />
             <Route path="/portfolio" element={<Portfolio />} />
             <Route path="/watchlist" element={<Watchlist />} />
+            <Route path="/theses" element={<InvestmentTheses />} />
             <Route path="/data-sources" element={<DataSources />} />
             <Route path="/login" element={<Login />} />
             <Route path="*" element={<EmptyPage />} />
@@ -232,40 +236,69 @@ function AlertItem({ title, detail, level }: { title: string; detail: string; le
 }
 
 function Screeners() {
-  const { companies, loading, error } = useCompanies();
+  const [results, setResults] = useState<Array<{ company: Company; eligible: boolean; reasons: string[]; missingData: string[] }>>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    api.hiddenGems().then((response) => {
+      if (active) setResults(response.data);
+    }).catch((caught: unknown) => {
+      if (active) setError(caught instanceof Error ? caught.message : "Unable to load hidden-gem assessment");
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
+  const eligible = results.filter((result) => result.eligible).map((result) => result.company);
+  const missing = [...new Set(results.flatMap((result) => result.missingData))];
   return <>
     <PageHeader eyebrow="Discovery" title="Hidden Gems" action={<NavLink className="primary-button" to="/screener">Create custom</NavLink>} />
-    {loading && <div className="empty-state">Loading companies…</div>}
-    {error && <div className="empty-state" role="alert">Could not load companies: {error}</div>}
-    {!loading && !error && <CompanyTable companies={companies} />}
-    {!loading && !error && companies.length === 0 && <div className="empty-state">No companies are available.</div>}
+    {loading && <div className="empty-state">Assessing demo companies…</div>}
+    {error && <div className="empty-state" role="alert">Could not load hidden-gem assessment: {error}</div>}
+    {!loading && !error && <>
+      <p className="data-source-note">Illustrative demo assessment only, not verified investment research. Eligibility requires every core metric.</p>
+      {eligible.length > 0 ? <CompanyTable companies={eligible} /> : <div className="empty-state">No demo companies meet all criteria with available data.</div>}
+      {missing.length > 0 && <p className="data-source-note">Unavailable inputs: {missing.join(", ")}.</p>}
+      {results.length > 0 && <section><div className="section-heading"><div><h2>Demo company universe</h2><p>These are not established hidden-gem candidates.</p></div></div><CompanyTable companies={results.map((result) => result.company)} /></section>}
+    </>}
   </>;
 }
 
 function Screener() {
   const [minRoce, setMinRoce] = useState(20);
   const [maxDebt, setMaxDebt] = useState(0.5);
-  const { companies, loading: companiesLoading, error: companiesError } = useCompanies();
   const [rows, setRows] = useState<Company[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => setRows(companies), [companies]);
+  const [hasRun, setHasRun] = useState(false);
+  const requestSequence = useRef(0);
+  useEffect(() => () => { requestSequence.current += 1; }, []);
   const run = async (event: FormEvent) => {
     event.preventDefault();
+    const requestId = ++requestSequence.current;
     setLoading(true);
+    setHasRun(true);
     setError("");
     setRows([]);
     try {
       const response = await api.screenCompanies({ minRoce, maxDebtEquity: maxDebt });
+      if (requestId !== requestSequence.current) return;
       setRows(response.data);
     } catch (caught) {
+      if (requestId !== requestSequence.current) return;
       setError(caught instanceof Error ? caught.message : "Unable to run screener");
     } finally {
-      setLoading(false);
+      if (requestId === requestSequence.current) setLoading(false);
     }
   };
   const reset = () => {
-    setRows(companies);
+    requestSequence.current += 1;
+    setMinRoce(20);
+    setMaxDebt(0.5);
+    setRows([]);
+    setHasRun(false);
+    setLoading(false);
     setError("");
   };
   return <>
@@ -275,12 +308,12 @@ function Screener() {
         <h3>Filters</h3>
         <label>Minimum ROCE <strong>{minRoce}%</strong><input type="range" min="0" max="50" value={minRoce} onChange={(event) => setMinRoce(Number(event.target.value))} /></label>
         <label>Maximum Debt / Equity <strong>{maxDebt}</strong><input type="range" min="0" max="2" step="0.1" value={maxDebt} onChange={(event) => setMaxDebt(Number(event.target.value))} /></label>
-        <button className="primary-button" type="submit" disabled={loading || companiesLoading}>{loading ? "Running…" : "Run screen"}</button>
+        <button className="primary-button" type="submit" disabled={loading}>{loading ? "Running…" : "Run screen"}</button>
       </form>
       <div className="table-panel">
-        <div className="table-toolbar"><strong>{rows.length} matches</strong><span>Demo data · clearly labelled</span></div>
-        {(companiesError || error) && <div className="empty-state" role="alert">Could not load results: {error || companiesError}</div>}
-        {!companiesLoading && !companiesError && <CompanyTable companies={rows} />}
+        <div className="table-toolbar"><strong>{loading ? "Running screen…" : error ? "Screen unavailable" : hasRun ? `${rows.length} matches` : "Run screen to see matches"}</strong><span>Demo data · results reflect last run</span></div>
+        {error && <div className="empty-state" role="alert">Could not load results: {error}</div>}
+        {!loading && !error && hasRun && <CompanyTable companies={rows} />}
       </div>
     </div>
   </>;
@@ -380,7 +413,7 @@ function Research() {
   return <>
     <div className="research-header">
       <div className="research-name"><div className="company-avatar large">{company.symbol.slice(0, 2)}</div><div><div className="eyebrow">NSE · {company.sector}</div><h1>{company.name}</h1><p>{company.symbol} · ₹{company.price.toLocaleString("en-IN")} <span className={company.change >= 0 ? "positive" : "negative"}>{formatChange(company.change)}</span> · <span className="tag">{company.dataFreshness}</span></p></div></div>
-      <div className="research-actions"><button className="secondary-button" onClick={() => void addCompanyToWatchlist()} disabled={addingToWatchlist}><Star size={16} /> {addingToWatchlist ? "Adding…" : "Watchlist"}</button><button className="primary-button" onClick={() => navigate(`/portfolio?symbol=${encodeURIComponent(company.symbol)}`)}><BriefcaseBusiness size={16} /> Add holding</button></div>
+      <div className="research-actions"><button className="secondary-button" onClick={() => void addCompanyToWatchlist()} disabled={addingToWatchlist}><Star size={16} /> {addingToWatchlist ? "Adding…" : "Watchlist"}</button><button className="secondary-button" onClick={() => navigate(`/theses?symbol=${encodeURIComponent(company.symbol)}`)}>Investment thesis</button><button className="primary-button" onClick={() => navigate(`/portfolio?symbol=${encodeURIComponent(company.symbol)}`)}><BriefcaseBusiness size={16} /> Add holding</button></div>
     </div>
     {actionNotice && <div className="auth-success research-action-message" role="status">{actionNotice}</div>}
     {actionError && <div className="auth-error research-action-message" role="alert">{actionError} · <NavLink to="/login">Log in</NavLink></div>}
@@ -479,7 +512,7 @@ function GovernanceReview({ symbol }: { symbol: string }) {
       <p className="governance-missing"><strong>Not covered:</strong> {assessment.missingMetrics.map(metricLabel).join(", ") || "None of the tracked metrics are missing."}</p>
       {assessment.flags.length ? assessment.flags.map((flag, index) => <article className="governance-flag" key={`${flag.metric}-${flag.evidence.date}-${index}`}>
           <div className="governance-flag-heading"><h4>{metricLabel(flag.metric)}</h4><span className={`tag risk-${flag.severity.toLowerCase()}`}>{flag.severity}</span></div>
-          <p><strong>Reported fact (user-submitted; unverified):</strong> {flag.description} Value: {flag.evidence.value}; {flag.evidence.reportingPeriod}; {flag.evidence.source}{flag.evidence.sourceUrl && <> · <a href={flag.evidence.sourceUrl} target="_blank" rel="noreferrer">Open source</a></>}</p>
+          <p><strong>Reported evidence (user-submitted; unverified):</strong> {flag.description} Value: {flag.evidence.value}; {flag.evidence.reportingPeriod}; {flag.evidence.source}{flag.evidence.sourceUrl && <> · <a href={flag.evidence.sourceUrl} target="_blank" rel="noreferrer">Open source</a></>}</p>
           <p><strong>Forward-looking judgment:</strong> {flag.potentialImpact}</p>
           <p><strong>Monitor:</strong> {flag.monitoringRequirement}</p>
           <p><strong>Thesis invalidation condition:</strong> {flag.thesisInvalidationCondition}</p>
@@ -518,6 +551,13 @@ function ResearchOverview({ company, tab }: { company: Company; tab: string }) {
         <ResearchMetric label="P/E" value={String(company.pe)} />
         <ResearchMetric label="Revenue CAGR" value={`${company.revenueCagr}%`} />
       </div>
+      <section className="panel data-confidence">
+        <div className="panel-title"><div><h3>Financial data confidence</h3><p>Separate from the opportunity score; not a measure of investment quality.</p></div><span className="tag">{company.dataConfidence ? "Low confidence" : "Unavailable"}</span></div>
+        {company.dataConfidence ? <>
+          <p className="data-source-note">{company.dataConfidence.reason}</p>
+          <div className="table-wrap"><table><thead><tr><th>Metric</th><th>Value</th><th>Confidence</th><th>Why</th></tr></thead><tbody>{company.dataConfidence.metrics.map((metric) => <tr key={metric.metric}><td>{metric.metric}</td><td>{metric.value === null ? "Unavailable" : `${metric.value}${metric.unit}`}</td><td>Low</td><td>{metric.reason}</td></tr>)}</tbody></table></div>
+        </> : <p className="data-source-note">Confidence metadata was not supplied. Do not treat the displayed values as verified.</p>}
+      </section>
     </div>
     <aside className="research-aside">
       <section className="panel conclusion">
@@ -775,6 +815,119 @@ function Portfolio() {
     {error && <div className="auth-error portfolio-message" role="alert">{error}{error.includes("token") || error.includes("Bearer") ? <> · <button onClick={() => navigate("/login")}>Log in</button></> : null}{loadFailed && <> · <button onClick={() => void loadPortfolio()}>Retry loading portfolio</button></>}</div>}
     {notice && <div className="auth-success portfolio-message">{notice}</div>}
     <section className="panel"><div className="panel-title"><div><h3>Holdings</h3><p>Quotes are demo fixtures, not live prices. Total value and P&amp;L are unavailable if any quote is missing; P&amp;L excludes costs and corporate actions.</p></div></div><div className="table-wrap"><table><thead><tr><th>Stock</th><th>Quantity</th><th>Avg. cost</th><th>Current</th><th>Invested</th><th>P&amp;L</th><th></th></tr></thead><tbody>{holdings.map((holding) => { const holdingInvested = holding.quantity * holding.averageCost; const pnl = holding.currentPrice === null ? null : holding.quantity * (holding.currentPrice - holding.averageCost); return <tr key={holding.id}><td><strong>{holding.symbol}</strong></td><td>{holding.quantity}</td><td>₹{holding.averageCost.toLocaleString("en-IN")}</td><td>{holding.currentPrice === null ? "Unavailable" : `₹${holding.currentPrice.toLocaleString("en-IN")} (demo)`}</td><td>₹{holdingInvested.toLocaleString("en-IN")}</td><td className={pnl === null ? undefined : pnl >= 0 ? "positive" : "negative"}>{pnl === null ? "Unavailable" : `${pnl >= 0 ? "+" : ""}₹${pnl.toLocaleString("en-IN")}`}</td><td><button className="row-action" aria-label={`Remove ${holding.symbol}`} onClick={() => void removeHolding(holding.id)}>Remove</button></td></tr>; })}</tbody></table>{loading && <div className="empty-state">Loading portfolio…</div>}{!loading && !error && holdings.length === 0 && <div className="empty-state">No holdings yet. Add one or import a CSV.</div>}</div></section>
+  </>;
+}
+
+const thesisFields = [
+  { key: "thesis", label: "Why the business is attractive" },
+  { key: "undervalued", label: "Why it may be undervalued" },
+  { key: "growthDrivers", label: "Expected growth drivers" },
+  { key: "competitiveAdvantages", label: "Competitive advantages" },
+  { key: "holdingPeriod", label: "Expected holding period" },
+  { key: "valuationAssumptions", label: "Valuation assumptions" },
+  { key: "majorRisks", label: "Major risks" },
+  { key: "invalidationConditions", label: "Thesis invalidation conditions" },
+] as const;
+
+const blankThesis = (symbol = ""): ThesisInput => ({
+  symbol, thesis: "", undervalued: "", growthDrivers: "", competitiveAdvantages: "",
+  holdingPeriod: "", valuationAssumptions: "", majorRisks: "", invalidationConditions: "",
+});
+
+function InvestmentTheses() {
+  const [searchParams] = useSearchParams();
+  const [form, setForm] = useState<ThesisInput>(() => blankThesis(searchParams.get("symbol")?.toUpperCase() ?? ""));
+  const [items, setItems] = useState<Thesis[]>([]);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [demo, setDemo] = useState<boolean | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const sequence = useRef(0);
+
+  const load = async () => {
+    const requestId = ++sequence.current;
+    setLoading(true);
+    setError("");
+    try {
+      const response = await api.theses();
+      if (requestId !== sequence.current) return;
+      setItems(response.data);
+      setDemo(response.meta.demo);
+    } catch (caught) {
+      if (requestId === sequence.current) setError(caught instanceof Error ? caught.message : "Could not load investment theses.");
+    } finally {
+      if (requestId === sequence.current) setLoading(false);
+    }
+  };
+  useEffect(() => {
+    void load();
+    return () => { sequence.current += 1; };
+  }, []);
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = editing ? await api.updateThesis(editing, form) : await api.createThesis(form);
+      setItems((current) => editing ? current.map((item) => item.id === editing ? response.data : item) : [...current, response.data]);
+      setDemo(response.meta.demo);
+      setForm(blankThesis());
+      setEditing(null);
+      setNotice(response.meta.demo ? "Saved for this demo session only." : "Thesis saved.");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not save thesis.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  const remove = async (id: string) => {
+    if (!window.confirm("Delete this investment thesis?")) return;
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.deleteThesis(id);
+      setItems((current) => current.filter((item) => item.id !== id));
+      if (editing === id) { setEditing(null); setForm(blankThesis()); }
+      setNotice("Thesis deleted.");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not delete thesis.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  const edit = (item: Thesis) => {
+    const { symbol, thesis, undervalued, growthDrivers, competitiveAdvantages, holdingPeriod, valuationAssumptions, majorRisks, invalidationConditions } = item;
+    setEditing(item.id);
+    setForm({ symbol, thesis, undervalued, growthDrivers, competitiveAdvantages, holdingPeriod, valuationAssumptions, majorRisks, invalidationConditions });
+    setNotice("");
+  };
+
+  return <>
+    <PageHeader eyebrow="Investment journal" title="Investment Theses" />
+    <p className="thesis-notice">Automatic contradiction alerts are unavailable until financial disclosures and announcements are connected. A thesis is never automatically invalidated.</p>
+    {demo && <p className="thesis-notice">Demo storage: theses are lost when the API restarts.</p>}
+    {error && <div className="auth-error portfolio-message" role="alert">{error} · <NavLink to="/login">Log in</NavLink> · <button type="button" onClick={() => void load()}>Retry loading</button></div>}
+    {notice && <div className="auth-success portfolio-message" role="status">{notice}</div>}
+    <form className="panel thesis-form" onSubmit={(event) => void save(event)}>
+      <h3>{editing ? "Edit thesis" : "New thesis"}</h3>
+      <label className="number-field"><span>Symbol</span><input value={form.symbol} onChange={(event) => setForm({ ...form, symbol: event.target.value.toUpperCase() })} maxLength={20} required /></label>
+      <div className="form-grid">{thesisFields.map(({ key, label }) => <label className="number-field" key={key}><span>{label}</span><textarea value={form[key]} onChange={(event) => setForm({ ...form, [key]: event.target.value })} maxLength={key === "holdingPeriod" ? 200 : 4000} required /></label>)}</div>
+      <button className="primary-button" type="submit" disabled={saving || loading}>{saving ? "Saving…" : "Save thesis"}</button>
+      {editing && <button className="secondary-button" type="button" disabled={saving} onClick={() => { setEditing(null); setForm(blankThesis()); }}>Cancel edit</button>}
+    </form>
+    <section className="thesis-list" aria-label="Saved investment theses">
+      {loading && <p className="empty-state">Loading theses…</p>}
+      {!loading && !error && items.length === 0 && <p className="empty-state">No investment theses saved yet.</p>}
+      {items.map((item) => <article className="panel thesis-entry" key={item.id}>
+        <div className="panel-title"><h3>{item.symbol}</h3><div><button className="row-action" type="button" disabled={saving} onClick={() => edit(item)}>Edit</button><button className="row-action" type="button" disabled={saving} onClick={() => void remove(item.id)}>Delete</button></div></div>
+        <dl>{thesisFields.map(({ key, label }) => <div key={key}><dt>{label}</dt><dd>{item[key] || "Not recorded"}</dd></div>)}</dl>
+      </article>)}
+    </section>
   </>;
 }
 

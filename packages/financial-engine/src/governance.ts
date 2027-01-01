@@ -152,7 +152,7 @@ export interface GovernanceRiskResult {
   flags: Array<{
     metric: GovernanceMetric;
     severity: RiskSeverity;
-    classification: "CONFIRMED_FACT";
+    classification: "UNVERIFIED_EVIDENCE";
     interpretationClassification: "FORWARD_LOOKING_JUDGMENT";
     description: string;
     evidence: GovernanceEvidence;
@@ -184,7 +184,7 @@ export function assessGovernanceRisk(
       return [{
         metric: item.metric,
         severity: rule.severity,
-        classification: "CONFIRMED_FACT" as const,
+        classification: "UNVERIFIED_EVIDENCE" as const,
         interpretationClassification: "FORWARD_LOOKING_JUDGMENT" as const,
         description: item.evidenceDescription ?? rule.description,
         evidence: item,

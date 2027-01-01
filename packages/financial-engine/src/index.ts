@@ -16,13 +16,11 @@ export function ratio(numerator: number, denominator: number): number | null {
 }
 
 export function roce(ebit: number, averageCapitalEmployed: number): number | null {
-  const value = safeDivide(ebit, averageCapitalEmployed);
-  return value === null ? null : value * 100;
+  return averageCapitalEmployed > 0 ? asPercent(safeDivide(ebit, averageCapitalEmployed)) : null;
 }
 
 export function roe(netProfit: number, averageEquity: number): number | null {
-  const value = safeDivide(netProfit, averageEquity);
-  return value === null ? null : value * 100;
+  return averageEquity > 0 ? asPercent(safeDivide(netProfit, averageEquity)) : null;
 }
 
 export function freeCashFlow(cfo: number, capex: number): number | null {
@@ -33,7 +31,7 @@ export function freeCashFlow(cfo: number, capex: number): number | null {
 
 export function peg(pe: number, epsGrowthPercent: number): number | null {
   if (!Number.isFinite(pe) || !Number.isFinite(epsGrowthPercent) || pe <= 0 || epsGrowthPercent <= 0) return null;
-  return pe / epsGrowthPercent;
+  return safeDivide(pe, epsGrowthPercent);
 }
 
 export interface DcfInput {
@@ -154,11 +152,16 @@ function positiveDenominatorRatio(numerator: number | null | undefined, denomina
 }
 
 function asPercent(value: number | null): number | null {
-  return value === null ? null : value * 100;
+  if (value === null) return null;
+  const result = value * 100;
+  return Number.isFinite(result) ? result : null;
 }
 
 export function calculateFundamentalMetrics(input: FundamentalInput) {
   const revenue = input.revenue;
+  const workingCapital = present(input.currentAssets) && present(input.currentLiabilities)
+    ? input.currentAssets - input.currentLiabilities
+    : null;
   const profitability = {
     roe: present(input.netProfit) && present(input.averageEquity) ? roe(input.netProfit, input.averageEquity) : null,
     roce: present(input.ebit) && present(input.averageCapitalEmployed) ? roce(input.ebit, input.averageCapitalEmployed) : null,
@@ -178,22 +181,19 @@ export function calculateFundamentalMetrics(input: FundamentalInput) {
     quickRatio: present(input.currentAssets) && present(input.inventory)
       ? positiveDenominatorRatio(input.currentAssets - input.inventory, input.currentLiabilities)
       : null,
-    netWorkingCapital: present(input.currentAssets) && present(input.currentLiabilities)
-      ? input.currentAssets - input.currentLiabilities
-      : null,
+    netWorkingCapital: present(workingCapital) ? workingCapital : null,
     cashToDebt: positiveDenominatorRatio(input.cash, input.totalDebt),
   };
 
   const fcf = present(input.cfo) && present(input.capex) ? freeCashFlow(input.cfo, input.capex) : null;
+  const receivablesRatio = positiveDenominatorRatio(input.receivables, input.priorReceivables);
   const cashFlow = {
     cfo: present(input.cfo) ? input.cfo : null,
     freeCashFlow: fcf,
     cfoToPat: positiveDenominatorRatio(input.cfo, input.netProfit),
     fcfToPat: fcf === null ? null : positiveDenominatorRatio(fcf, input.netProfit),
     capexIntensity: present(input.capex) ? positiveDenominatorRatio(input.capex, revenue) : null,
-    receivablesGrowth: present(input.receivables) && present(input.priorReceivables) && input.priorReceivables > 0
-      ? (input.receivables / input.priorReceivables - 1) * 100
-      : null,
+    receivablesGrowth: receivablesRatio === null ? null : asPercent(receivablesRatio - 1),
   };
 
   const earningsIndicators: Array<{ name: string; score: number | null; evidence: number | null }> = [
@@ -277,7 +277,7 @@ export function scoreOpportunity(input: ScoreInput, customWeights: ScoreWeights 
   return {
     score,
     confidencePercent: Math.round(availableWeight * 100),
-    classification: scoreBand(score),
+    classification: contributions.some((item) => item.score === null && item.weight > 0) ? "Insufficient Data" : scoreBand(score),
     contributions,
     missingCategories,
   };
@@ -347,7 +347,7 @@ export function screenHiddenGems(
     check("ROE", candidate.roe, (value) => value > criteria.minRoe, `ROE must be greater than ${criteria.minRoe}%`);
     check("Operating cash flow", candidate.operatingCashFlow, (value) => value > 0, "Operating cash flow must be positive");
     check("Operating margin", candidate.operatingMargin, (value) => value > criteria.minOperatingMargin, `Operating margin must be greater than ${criteria.minOperatingMargin}%`);
-    check("Debt/equity", candidate.debtToEquity, (value) => value <= criteria.maxDebtToEquity, `Debt/equity exceeds ${criteria.maxDebtToEquity}`);
+    check("Debt/equity", candidate.debtToEquity, (value) => value >= 0 && value <= criteria.maxDebtToEquity, `Debt/equity must be non-negative and no more than ${criteria.maxDebtToEquity}`);
     return { symbol: candidate.symbol, eligible: reasons.length === 0 && missingData.length === 0, reasons, missingData };
   });
 }

@@ -2,7 +2,7 @@
 
 ## Local development
 
-1. Install Node.js 20 or newer and npm dependencies with `npm install`.
+1. Install a supported Node.js version (22.12 or later in the 22.x line, 24.x, or 26+) and npm dependencies with `npm install`.
 2. Copy `.env.example` to `.env`; replace the example JWT secret with a random value.
 3. Start local PostgreSQL and Redis with `docker compose up -d postgres redis`.
 4. Generate the Prisma client and apply migrations: `npm run db:generate` then `npm run db:deploy`.

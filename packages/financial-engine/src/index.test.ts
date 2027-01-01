@@ -34,6 +34,20 @@ describe("financial engine", () => {
     expect(roe(12, 80)).toBe(15);
   });
 
+  it("does not report profitability for non-positive capital or overflowing ratios", () => {
+    expect(roe(-10, -50)).toBeNull();
+    expect(roce(-10, -50)).toBeNull();
+    expect(roe(Number.MAX_VALUE, 1)).toBeNull();
+    expect(peg(Number.MAX_VALUE, Number.MIN_VALUE)).toBeNull();
+    const metrics = calculateFundamentalMetrics({
+      revenue: Number.MIN_VALUE, ebit: 1, currentAssets: Number.MAX_VALUE,
+      currentLiabilities: -Number.MAX_VALUE, receivables: Number.MAX_VALUE, priorReceivables: 1,
+    });
+    expect(metrics.profitability.operatingMargin).toBeNull();
+    expect(metrics.balanceSheet.netWorkingCapital).toBeNull();
+    expect(metrics.cashFlow.receivablesGrowth).toBeNull();
+  });
+
   it("calculates free cash flow and PEG", () => {
     expect(freeCashFlow(100, 35)).toBe(65);
     expect(freeCashFlow(Number.NaN, 1)).toBeNull();
@@ -172,6 +186,8 @@ describe("financial engine", () => {
     expect(full.confidencePercent).toBe(100);
     expect(incomplete.score).toBeLessThan(full.score);
     expect(incomplete.confidencePercent).toBe(65);
+    expect(incomplete.classification).toBe("Insufficient Data");
+    expect(scoreOpportunity({}).classification).toBe("Insufficient Data");
     expect(incomplete.missingCategories).toContain("governance");
   });
 
@@ -240,7 +256,14 @@ describe("financial engine", () => {
     expect(result[2].reasons).toContain("ROCE must be greater than 15%");
   });
 
-  it("emits source-backed governance flags and separate interpretation labels", () => {
+  it("does not treat negative debt-to-equity as a healthy balance sheet", () => {
+    const [result] = screenHiddenGems([
+      { symbol: "NEGATIVE", marketCap: 1000, roce: 20, roe: 15, operatingCashFlow: 10, operatingMargin: 12, debtToEquity: -2 },
+    ]);
+    expect(result.eligible).toBe(false);
+  });
+
+  it("labels governance evidence as unverified and separates interpretations", () => {
     const result = assessGovernanceRisk([
       {
         metric: "promoterPledgePercent",
@@ -266,7 +289,7 @@ describe("financial engine", () => {
       },
     ]);
     expect(result.flags).toHaveLength(2);
-    expect(result.flags[0].classification).toBe("CONFIRMED_FACT");
+    expect(result.flags[0].classification).toBe("UNVERIFIED_EVIDENCE");
     expect(result.flags[0].interpretationClassification).toBe("FORWARD_LOOKING_JUDGMENT");
     expect(result.flags[0].evidence.source).toBe("Exchange shareholding filing");
     expect(result.riskScore).toBe(44);

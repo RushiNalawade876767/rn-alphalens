@@ -15,3 +15,6 @@
 4. Complete missing research product areas and production-grade security controls, including email verification, CSRF review, operational audit/retention, and authorization review.
 5. Add integration tests against configured PostgreSQL and provider sandboxes; complete production hosting, secret management, observability, backup/restore, and deployment validation.
 6. Resolve Prisma transitive dependency advisories through a tested ORM upgrade and migration verification.
+7. Expand financial-data confidence to evaluate verified source provenance, reporting periods, freshness, and completeness without equating score coverage with data reliability.
+8. Implement early-signal screening using comparable, source-linked historical disclosures; label missing evidence and avoid implying the market has not recognized a change.
+9. Implement user-owned investment theses with durable storage and monitoring for possible contradictions in sourced results and announcements; distinguish alerts from confirmed invalidations.

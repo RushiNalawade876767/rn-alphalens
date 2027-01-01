@@ -30,6 +30,11 @@ export type Company = {
   dataFreshness: string;
   label: string;
   description?: string;
+  dataConfidence?: {
+    overall: "LOW";
+    reason: string;
+    metrics: Array<{ metric: string; value: number | null; unit: string; confidence: "LOW"; reason: string }>;
+  };
   financialHistory?: Array<{ period: string; revenue: number; pat: number; roce: number }>;
   redFlags?: Array<{ title: string; severity: string; description: string; source: string; date: string }>;
 };
@@ -39,6 +44,20 @@ export type Watchlist = {
   name: string;
   stocks: Array<{ id: string; symbol: string; notes?: string; targetPrice?: number }>;
 };
+
+export type ThesisInput = {
+  symbol: string;
+  thesis: string;
+  undervalued: string;
+  growthDrivers: string;
+  competitiveAdvantages: string;
+  holdingPeriod: string;
+  valuationAssumptions: string;
+  majorRisks: string;
+  invalidationConditions: string;
+};
+
+export type Thesis = ThesisInput & { id: string; status: string };
 
 export type DataStatus = {
   liveProvidersConfigured: boolean;
@@ -82,6 +101,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   companies: () => request<{ data: Company[]; meta: { total: number; demo: boolean } }>("/api/v1/companies"),
   company: (symbol: string) => request<{ data: Company; meta: { demo: boolean } }>(`/api/v1/companies/${encodeURIComponent(symbol)}`),
+  hiddenGems: () => request<{ data: Array<{ company: Company; eligible: boolean; reasons: string[]; missingData: string[] }>; meta: { demo: boolean; disclaimer: string } }>("/api/v1/screeners/hidden-gems"),
   screenCompanies: (filters: { minRoce?: number; maxDebtEquity?: number }) =>
     request<{ data: Company[]; meta: { total: number; demo: boolean } }>("/api/v1/screeners/run", {
       method: "POST",
@@ -105,6 +125,16 @@ export const api = {
     body: JSON.stringify({ prompt, symbol }),
   }),
   dataStatus: () => request<{ data: DataStatus }>("/api/v1/data/status"),
+  theses: () => request<{ data: Thesis[]; meta: { demo: boolean } }>("/api/v1/theses"),
+  createThesis: (input: ThesisInput) => request<{ data: Thesis; meta: { demo: boolean } }>("/api/v1/theses", {
+    method: "POST",
+    body: JSON.stringify(input),
+  }),
+  updateThesis: (id: string, input: ThesisInput) => request<{ data: Thesis; meta: { demo: boolean } }>(`/api/v1/theses/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  }),
+  deleteThesis: (id: string) => request<void>(`/api/v1/theses/${encodeURIComponent(id)}`, { method: "DELETE" }),
   portfolio: () => request<{ data: { invested: number; marketValue: number | null; unrealizedPnL: number | null; holdings: Array<{ id: string; symbol: string; quantity: number; averageCost: number; currentPrice: number | null; priceSource: "demo" | "unavailable" }> }; meta: { demo: boolean } }>("/api/v1/portfolio"),
   addHolding: (symbol: string, quantity: number, averageCost: number) => request<{ data: { id: string; symbol: string; quantity: number; averageCost: number; currentPrice: number | null; priceSource: "demo" | "unavailable" } }>("/api/v1/portfolio/holdings", {
     method: "POST",
@@ -216,7 +246,7 @@ export type GovernanceAssessment = {
   flags: Array<{
     metric: GovernanceMetric;
     severity: "LOW" | "MODERATE" | "HIGH" | "CRITICAL";
-    classification: "CONFIRMED_FACT";
+    classification: "UNVERIFIED_EVIDENCE";
     interpretationClassification: "FORWARD_LOOKING_JUDGMENT";
     description: string;
     evidence: GovernanceEvidenceInput;

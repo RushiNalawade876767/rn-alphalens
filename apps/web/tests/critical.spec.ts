@@ -19,6 +19,14 @@ const companyFixture = {
   fairValue: 690,
   dataFreshness: "Demo fixture",
   label: "Hidden Gem Candidate",
+  dataConfidence: {
+    overall: "LOW",
+    reason: "Demo values are not independently sourced or verified; financial data coverage is incomplete.",
+    metrics: [
+      { metric: "ROCE", value: 29.6, unit: "%", confidence: "LOW", reason: "Demo fixture; source and reporting date are not verified." },
+      { metric: "CFO/PAT", value: null, unit: "", confidence: "LOW", reason: "Cash-flow evidence is unavailable." },
+    ],
+  },
   financialHistory: [
     { period: "FY23", revenue: 100, pat: 12, roce: 21.6 },
     { period: "FY24", revenue: 114, pat: 15, roce: 25.6 },
@@ -62,6 +70,9 @@ test("opens dashboard and research navigation", async ({ page }) => {
   await page.goto("/research/ELECON");
   await expect(page.getByRole("heading", { name: "Elecon Engineering" })).toBeVisible();
   await expect(page.getByText("Demo fixture", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Financial data confidence" })).toBeVisible();
+  await expect(page.getByRole("row", { name: /CFO\/PAT Unavailable Low/ })).toBeVisible();
+  await expect(page.getByText("Low confidence")).toBeVisible();
   await page.getByRole("button", { name: "Valuation" }).click();
   await expect(page.getByText("Intrinsic value")).toBeVisible();
   await expect(page.locator(".valuation-output > strong")).toHaveText("₹150");
@@ -77,6 +88,16 @@ test("does not present annual demo figures as governance evidence", async ({ pag
   await expect(page.getByText("No evidence entered. Add a source-linked metric to assess it.")).toBeVisible();
   await expect(page.getByText("Promoter shares are pledged.")).toHaveCount(0);
   await expect(page.getByText("Indexed growth · demo fixture")).toHaveCount(0);
+});
+
+test("does not imply confidence when research metadata is absent", async ({ page }) => {
+  const { dataConfidence: _dataConfidence, ...companyWithoutConfidence } = companyFixture;
+  await page.route("**/api/v1/companies/ELECON", async (route) => {
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify({ data: companyWithoutConfidence, meta: { demo: true } }) });
+  });
+  await page.goto("/research/ELECON");
+  await expect(page.getByText("Confidence metadata was not supplied. Do not treat the displayed values as verified.")).toBeVisible();
+  await expect(page.getByText("Low confidence")).toHaveCount(0);
 });
 
 test("assesses user-entered cited governance evidence and labels its verification limits", async ({ page }) => {
@@ -97,7 +118,7 @@ test("assesses user-entered cited governance evidence and labels its verificatio
           flags: [{
             metric: "promoterPledgePercent",
             severity: "HIGH",
-            classification: "CONFIRMED_FACT",
+            classification: "UNVERIFIED_EVIDENCE",
             interpretationClassification: "FORWARD_LOOKING_JUDGMENT",
             description: "Promoter shares are pledged.",
             evidence: { metric: "promoterPledgePercent", value: 12, source: "Exchange shareholding filing", date: "2026-12-31", reportingPeriod: "Q3 FY27", sourceUrl: "https://example.test/filing" },
@@ -122,7 +143,7 @@ test("assesses user-entered cited governance evidence and labels its verificatio
   await page.getByRole("button", { name: "Add evidence" }).click();
   await page.getByRole("button", { name: "Assess evidence" }).click();
 
-  await expect(page.getByText("Reported fact (user-submitted; unverified):")).toBeVisible();
+  await expect(page.getByText("Reported evidence (user-submitted; unverified):")).toBeVisible();
   await expect(page.getByText("Forward-looking judgment:")).toBeVisible();
   await expect(page.getByText("Evidence coverage")).toBeVisible();
   await expect(page.getByText("9%")).toBeVisible();
@@ -147,6 +168,83 @@ test("runs custom screener and shows demo matches", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Screen the Indian market" })).toBeVisible();
   await page.getByRole("button", { name: "Run screen" }).click();
   await expect(page.getByText("matches")).toBeVisible();
+});
+
+test("does not label companies with missing inputs as hidden-gem candidates", async ({ page }) => {
+  await page.route("**/api/v1/screeners/hidden-gems", async (route) => {
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify({
+      data: [{ company: companyFixture, symbol: "ELECON", eligible: false, reasons: [], missingData: ["Operating cash flow", "Operating margin"] }],
+      meta: { demo: true, disclaimer: "Illustrative data only" },
+    }) });
+  });
+  await page.goto("/discover");
+  await expect(page.getByText("No demo companies meet all criteria with available data.")).toBeVisible();
+  await expect(page.getByText("Unavailable inputs: Operating cash flow, Operating margin.")).toBeVisible();
+  await expect(page.getByText("These are not established hidden-gem candidates.")).toBeVisible();
+  await expect(page.getByRole("row", { name: /Elecon Engineering/ })).toBeVisible();
+});
+
+test("creates, edits and deletes a thesis while disclosing unavailable alerts", async ({ page }) => {
+  let saved: Record<string, string> | null = null;
+  await page.route("**/api/v1/theses**", async (route) => {
+    const method = route.request().method();
+    if (method === "GET") {
+      await route.fulfill({ json: { data: saved ? [saved] : [], meta: { demo: true } } });
+    } else if (method === "POST" || method === "PUT") {
+      saved = { ...route.request().postDataJSON(), id: "thesis-1", status: "ACTIVE" };
+      await route.fulfill({ status: method === "POST" ? 201 : 200, json: { data: saved, meta: { demo: true } } });
+    } else if (method === "DELETE") {
+      saved = null;
+      await route.fulfill({ status: 204 });
+    } else {
+      await route.abort();
+    }
+  });
+  await page.goto("/theses?symbol=ELECON");
+  await expect(page.getByText(/Automatic contradiction alerts are unavailable/)).toBeVisible();
+  await expect(page.getByText("Demo storage: theses are lost when the API restarts.")).toBeVisible();
+  await expect(page.getByLabel("Symbol")).toHaveValue("ELECON");
+  for (const label of [
+    "Why the business is attractive", "Why it may be undervalued", "Expected growth drivers",
+    "Competitive advantages", "Expected holding period", "Valuation assumptions", "Major risks",
+    "Thesis invalidation conditions",
+  ]) await page.getByLabel(label).fill(`Notes for ${label}`);
+  await page.getByRole("button", { name: "Save thesis" }).click();
+  await expect(page.getByText("Saved for this demo session only.")).toBeVisible();
+  const entry = page.getByRole("region", { name: "Saved investment theses" }).locator("article");
+  await expect(entry.getByText("ELECON")).toBeVisible();
+  await entry.getByRole("button", { name: "Edit" }).click();
+  await page.getByLabel("Major risks").fill("Updated execution risk");
+  await page.getByRole("button", { name: "Save thesis" }).click();
+  await expect(entry.getByText("Updated execution risk")).toBeVisible();
+  page.once("dialog", (dialog) => void dialog.accept());
+  await entry.getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByText("No investment theses saved yet.")).toBeVisible();
+});
+
+test("resets screener filters and ignores a pending result", async ({ page }) => {
+  let releaseResponse = () => {};
+  const pendingResponse = new Promise<void>((resolve) => { releaseResponse = resolve; });
+  let requestReceived = false;
+  await page.route("**/api/v1/screeners/run", async (route) => {
+    requestReceived = true;
+    await pendingResponse;
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify({ data: [companyFixture], meta: { total: 1, demo: true } }) });
+  });
+  await page.goto("/screener");
+  await expect(page.getByText("Run screen to see matches")).toBeVisible();
+  await page.getByRole("slider").nth(0).fill("35");
+  await page.getByRole("slider").nth(1).fill("1");
+  await page.getByRole("button", { name: "Run screen" }).click();
+  await expect.poll(() => requestReceived).toBe(true);
+  await page.getByRole("button", { name: "Reset" }).click();
+  await expect(page.getByRole("slider").nth(0)).toHaveValue("20");
+  await expect(page.getByRole("slider").nth(1)).toHaveValue("0.5");
+  const response = page.waitForResponse("**/api/v1/screeners/run");
+  releaseResponse();
+  await response;
+  await expect(page.getByText("Run screen to see matches")).toBeVisible();
+  await expect(page.getByRole("row", { name: /Elecon Engineering/ })).toHaveCount(0);
 });
 
 test("adds a dashboard company card to the user's first watchlist", async ({ page }) => {
