@@ -1,0 +1,198 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  PREMIUM_USER
+  ADMIN
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password  String
+  name      String
+  role      Role     @default(USER)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  sessions  Session[]
+  watchlists Watchlist[]
+  portfolios Portfolio[]
+  journals   InvestmentJournal[]
+  preferences UserPreference?
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  expiresAt DateTime
+  revoked   Boolean  @default(false)
+  ipAddress String?
+  userAgent String?
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
+  @@index([userId])
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  sessionId String
+  tokenHash String   @unique
+  expiresAt DateTime
+  revoked   Boolean  @default(false)
+  replacedByTokenHash String?
+  createdAt DateTime @default(now())
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  @@index([sessionId, revoked])
+}
+
+model PasswordReset {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+  @@index([userId, used])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  resource  String?
+  resourceId String?
+  ipAddress String?
+  outcome   String
+  metadata  Json?
+  createdAt DateTime @default(now())
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
+}
+
+model Company {
+  id       String @id @default(cuid())
+  name     String
+  symbol   String @unique
+  exchange String
+  sector   String
+  industry String
+  stocks   Stock[]
+  financials FinancialStatement[]
+  announcements CorporateAnnouncement[]
+}
+
+model Stock {
+  id        String  @id @default(cuid())
+  companyId String
+  symbol    String  @unique
+  exchange  String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  prices    HistoricalPrice[]
+  @@index([companyId])
+}
+
+model FinancialStatement {
+  id             String   @id @default(cuid())
+  companyId      String
+  period         String
+  financialYear  String
+  statementType  String
+  basis          String
+  source         String
+  retrievedAt    DateTime
+  normalizedUnit String
+  qualityStatus  String
+  company        Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  @@unique([companyId, period, financialYear, statementType, basis, source])
+  @@index([companyId, financialYear])
+}
+
+model HistoricalPrice {
+  id        String   @id @default(cuid())
+  stockId   String
+  date      DateTime
+  close     Decimal  @db.Decimal(18,4)
+  stock     Stock    @relation(fields: [stockId], references: [id], onDelete: Cascade)
+  @@unique([stockId, date])
+}
+
+model CorporateAnnouncement {
+  id        String   @id @default(cuid())
+  companyId String
+  title     String
+  category  String
+  publishedAt DateTime
+  sourceUrl String?
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model Watchlist {
+  id     String @id @default(cuid())
+  name   String
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stocks WatchlistStock[]
+}
+
+model WatchlistStock {
+  id          String    @id @default(cuid())
+  watchlistId String
+  symbol      String
+  targetPrice Decimal?  @db.Decimal(18,4)
+  notes       String?
+  watchlist   Watchlist @relation(fields: [watchlistId], references: [id], onDelete: Cascade)
+  @@unique([watchlistId, symbol])
+}
+
+model Portfolio {
+  id       String @id @default(cuid())
+  name     String
+  userId   String
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  holdings PortfolioHolding[]
+  transactions PortfolioTransaction[]
+}
+
+model PortfolioHolding {
+  id              String  @id @default(cuid())
+  portfolioId     String
+  symbol          String
+  quantity        Decimal @db.Decimal(18,6)
+  averageCost     Decimal @db.Decimal(18,4)
+  portfolio       Portfolio @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+  @@unique([portfolioId, symbol])
+}
+
+model PortfolioTransaction {
+  id          String   @id @default(cuid())
+  portfolioId String
+  symbol      String
+  type        String
+  quantity    Decimal  @db.Decimal(18,6)
+  price       Decimal  @db.Decimal(18,4)
+  executedAt  DateTime
+  portfolio   Portfolio @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+}
+
+model InvestmentJournal {
+  id      String @id @default(cuid())
+  userId  String
+  symbol  String
+  thesis  String
+  status  String
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model UserPreference {
+  id     String @id @default(cuid())
+  userId String @unique
+  theme  String @default("dark")
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}

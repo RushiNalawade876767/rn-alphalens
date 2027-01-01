@@ -1,0 +1,74 @@
+# Implementation Status
+
+## Current status
+
+- [x] Repository foundation
+- [x] Demo REST API
+- [x] React terminal layout
+- [x] Dashboard and opportunity discovery
+- [x] Custom screener
+- [x] Company research terminal
+- [x] DCF workbench
+- [x] AI copilot interface
+- [x] Portfolio and watchlist screens
+- [x] Financial engine unit tests: 13 passed
+- [x] API tests: 22 passed (19 API integration and 3 runtime configuration)
+- [x] Frontend production build
+- [x] API production build
+- [x] Financial engine production build
+- [x] Running API health verification
+- [x] Data-provider status endpoint
+- [x] Safe unconfigured-AI response
+- [x] PostgreSQL baseline migration SQL
+- [x] Prisma client generation from current schema
+- [x] Prisma seed script
+- [x] Docker Compose PostgreSQL/Redis scaffolding
+- [x] HTTP-only refresh-cookie authentication tests
+- [x] CI workflow
+- [x] CSV import API
+- [x] OpenAI-compatible provider adapter
+- [x] Playwright test scaffolding
+- [x] API AI/CSV integration tests
+- [x] Unconfigured password-reset delivery and data refresh return explicit unavailable errors
+- [x] Playwright dashboard/research/screener/auth/CSV/watchlist/portfolio workflows: 17 passed
+- [x] CSV import validates required headers, symbols, and positive position data
+- [x] Portfolio UI loads API holdings and supports add/remove/CSV import
+- [x] Watchlist UI loads API lists and supports list creation and symbol CRUD
+- [x] Portfolio CSV import tests: valid import and invalid-row rollback
+- [x] Portfolio UI Playwright test
+- [x] Fundamental profitability, balance-sheet, and cash-flow metric calculations
+- [x] Missing-data-aware opportunity scoring with confidence and weighted contributions
+- [x] Hidden-gem filter that excludes missing core financial metrics
+- [x] Shared DCF calculation engine with scenarios and sensitivity API
+- [x] Evidence-provenance governance assessment rules and API
+- [x] Research governance evidence worksheet with source, date, reporting period, evidence coverage, and separated fact/judgment display
+- [x] Financial engine edge-case tests: 13 passed
+- [x] API tests: 22 passed
+- [x] DCF API-backed valuation form with sensitivity table and scenario outputs
+- [x] Access JWT held in memory with HTTP-only refresh-cookie renewal; removed browser localStorage token storage
+- [x] Dashboard, discovery, screener, research and watchlist company data use typed API responses
+- [x] Company API failures surface in the UI instead of falling back to duplicate browser fixtures
+- [x] Portfolio quotes identify demo provenance; missing quotes suppress portfolio valuation and P&L instead of substituting purchase cost
+- [x] Portfolio load failures and AI-provider failures are surfaced with retry; stale portfolio requests cannot overwrite newer results
+- [x] API loads root `.env`; production startup requires PostgreSQL connectivity and a non-placeholder 32-character JWT secret
+- [-] Dependency audit: 4 high-severity advisories remain in Prisma 6.19.3's transitive `deepmerge-ts`/`effect` chain; available fix requires a major Prisma upgrade
+- [-] Prisma/PostgreSQL runtime migration (Docker CLI could not reach the engine on the latest check; Docker data remains on C: with 0.24 GB free, and the attempted move to D: has not persisted)
+- [-] Live authentication and authorization (Prisma repositories implemented; runtime migration pending)
+- [x] Prisma-backed auth repository paths
+- [x] Prisma-backed portfolio and watchlist repository paths
+- [x] Database health and graceful-shutdown support
+- [-] Live data ingestion
+- [-] Provider-backed AI
+- [x] Functional dashboard/research watchlist actions, portfolio prefill, and data-source status page
+- [x] Dashboard market metrics and governance alerts show unavailable states instead of fabricated live claims
+- [x] Focused Playwright coverage for watchlist actions, portfolio prefill, source status, and unavailable market data
+- [x] Watchlist preserves symbols without company metadata and labels missing quotes/metrics unavailable
+- [x] Market-cap display uses crore-to-thousand-crore conversion; research header shows fixture provenance
+
+## Tests executed
+
+- Financial engine unit tests: 13 passed.
+- API tests: 22 passed (19 API integration and 3 runtime configuration).
+- Playwright workflows: 17 passed (service failures and governance evidence assessment mocked).
+- Full workspace production build and TypeScript checks passed.
+- PostgreSQL migration execution remains blocked: Docker's data is still on C: (0.24 GB free), the selected D: location did not persist, and the Docker engine was unreachable on the latest check.
